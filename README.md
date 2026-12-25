@@ -70,7 +70,17 @@ winkx/
 │  │  ├─ platform.js       # deteção iOS/Android/PWA standalone
 │  │  └─ history.js        # histórico local
 │  └─ styles.css           # design mobile-first
-└─ .github/workflows/deploy.yml  # deploy automático para GitHub Pages
+└─ public/                 # ícones, robots e foto de exemplo
+```
+
+## Publicação (GitHub Pages)
+
+O site é publicado a partir do branch **`gh-pages`** (build de produção em `dist/`).
+Para atualizar o site:
+
+```bash
+npm run build
+# copiar dist/ para o branch gh-pages e fazer push
 ```
 
 ## Stack
