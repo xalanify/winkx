@@ -12,7 +12,7 @@ export default defineConfig({
       manifest: {
         name: 'WinkX — Car Scanner',
         short_name: 'WinkX',
-        description: 'WinkX Beta 0.1.0 — aponta a câmara a um carro e descobre tudo com IA.',
+        description: 'WinkX Beta 0.2.0 — aponta a câmara a um carro e descobre tudo com IA.',
         lang: 'pt-PT',
         theme_color: '#07090a',
         background_color: '#050607',

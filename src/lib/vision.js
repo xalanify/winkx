@@ -70,6 +70,37 @@ async function loadImage(dataUrl) {
   })
 }
 
+/* Redimensiona e comprime qualquer foto (câmara, galeria ou exemplo) para JPEG */
+export async function compressImageSource(source, maxSide = 1280, quality = 0.86) {
+  let src = source
+  let objectUrl = null
+  if (typeof Blob !== 'undefined' && source instanceof Blob) {
+    src = URL.createObjectURL(source)
+    objectUrl = src
+  }
+  try {
+    const img = await loadImage(src)
+    const width = img.naturalWidth || img.width
+    const height = img.naturalHeight || img.height
+    if (!width || !height) throw new Error('Imagem inválida.')
+    const scale = Math.min(1, maxSide / Math.max(width, height))
+    const w = Math.max(1, Math.round(width * scale))
+    const h = Math.max(1, Math.round(height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, w, h)
+    ctx.drawImage(img, 0, 0, w, h)
+    return canvas.toDataURL('image/jpeg', quality)
+  } catch {
+    throw new Error('Não foi possível ler a imagem. Tenta uma foto JPEG ou PNG.')
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl)
+  }
+}
+
 export async function extractColor(dataUrl) {
   try {
     const img = await loadImage(dataUrl)

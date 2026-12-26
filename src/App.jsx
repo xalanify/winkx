@@ -24,13 +24,20 @@ import {
   EyeOff,
   Cpu,
   Image as ImageIcon,
+  Calendar,
+  Gauge,
+  Fuel,
+  Banknote,
+  ExternalLink,
 } from 'lucide-react'
 import { isIOS, isMobileDevice, isStandalonePWA, isSecureCameraContext } from './lib/platform'
-import { classifyVehicle, extractColor, readPlate } from './lib/vision'
+import { classifyVehicle, compressImageSource, extractColor, readPlate } from './lib/vision'
 import { scanWithGemini } from './lib/gemini'
+import { scanWithWinkAI } from './lib/winkai'
+import { colorHexFor, estimateLocalPrice, formatEuro, marketLinks } from './lib/car'
 import { loadHistory, saveHistory } from './lib/history'
 
-const VERSION = '0.1.0'
+const VERSION = '0.2.0'
 const APP_KEY = 'winkx.geminiKey'
 
 function formatDate(ts) {
@@ -164,7 +171,7 @@ function InstallGate({ onContinue, onInstalled }) {
 
         <div className="gate-appinfo">
           <div className="gate-appinfo-row"><Smartphone className="h-4 w-4" /> PWA para Android e iPhone</div>
-          <div className="gate-appinfo-row"><ShieldCheck className="h-4 w-4" /> IA local no teu dispositivo</div>
+          <div className="gate-appinfo-row"><ShieldCheck className="h-4 w-4" /> IA de visão + fallback local</div>
         </div>
 
         <button type="button" className="gate-skip" onClick={onContinue}>
@@ -218,6 +225,18 @@ function ResultSheet({ result, onClose, onNewScan, onPlateChange }) {
   }
 
   const conf = Math.round((Number(result.confidence) || 0) * 100)
+  const links = marketLinks(result)
+  const priceLow = Number(result.price?.low) || 0
+  const priceHigh = Number(result.price?.high) || 0
+  const hasPrice = priceLow > 0 || priceHigh > 0
+  const plateSourceLabel =
+    result.plateSource === 'ocr'
+      ? 'OCR no dispositivo'
+      : result.plateSource === 'cloud'
+        ? 'IA de visão'
+        : result.plateSource === 'manual'
+          ? 'Editado manualmente'
+          : 'Sem leitura'
 
   return (
     <div className="result-sheet" role="dialog" aria-modal="true" aria-label="Resultado do scan">
@@ -271,17 +290,36 @@ function ResultSheet({ result, onClose, onNewScan, onPlateChange }) {
                   {result.plate ? 'A matrícula está errada?' : 'Adicionar matrícula'}
                 </button>
               )}
-              <span className="plate-source">
-                {result.plateSource === 'ocr' ? 'OCR no dispositivo' : result.plateSource === 'cloud' ? 'IA avançada' : 'Sem leitura'}
-              </span>
+              <span className="plate-source">{plateSourceLabel}</span>
             </div>
           </div>
 
           <div className="result-grid">
+            {(result.year || result.yearRange) && (
+              <div className="info-card">
+                <span className="info-label"><Calendar className="inline-label-ico" /> Ano</span>
+                <strong>{result.year || result.yearRange}</strong>
+                {result.year && result.yearRange && result.yearRange !== String(result.year) && (
+                  <small className="info-sub">Geração {result.yearRange}</small>
+                )}
+              </div>
+            )}
+            {result.hp && (
+              <div className="info-card">
+                <span className="info-label"><Gauge className="inline-label-ico" /> Potência</span>
+                <strong>{result.hp} CV</strong>
+              </div>
+            )}
             <div className="info-card">
               <span className="info-label">Classe</span>
               <strong>{result.category || 'Veículo'}</strong>
             </div>
+            {result.fuel && (
+              <div className="info-card">
+                <span className="info-label"><Fuel className="inline-label-ico" /> Combustível</span>
+                <strong>{result.fuel}</strong>
+              </div>
+            )}
             <div className="info-card">
               <span className="info-label">Cor</span>
               <strong className="color-value">
@@ -289,18 +327,55 @@ function ResultSheet({ result, onClose, onNewScan, onPlateChange }) {
                 {result.color || 'Desconhecida'}
               </strong>
             </div>
-            {result.year && (
-              <div className="info-card">
-                <span className="info-label">Ano</span>
-                <strong>{result.year}</strong>
-              </div>
-            )}
             <div className="info-card">
               <span className="info-label">Confiança IA</span>
               <strong>{conf}%</strong>
               <div className="conf-bar"><span style={{ width: `${Math.max(5, Math.min(100, conf))}%` }} /></div>
             </div>
+            {result.engine && (
+              <div className="info-card info-wide">
+                <span className="info-label">Motorização</span>
+                <strong>{result.engine}</strong>
+              </div>
+            )}
           </div>
+
+          {(hasPrice || links.length > 0) && (
+            <div className="price-card">
+              <div className="price-head">
+                <span className="price-title"><Banknote className="h-4 w-4" /> Preço estimado · Portugal</span>
+                <span className="price-market">AutoScout24 · mobile.de · OLX</span>
+              </div>
+              {hasPrice ? (
+                <div className="price-range">
+                  {priceLow > 0 && priceHigh > 0 ? (
+                    <>
+                      <strong>{formatEuro(priceLow)}</strong>
+                      <span>–</span>
+                      <strong>{formatEuro(priceHigh)}</strong>
+                    </>
+                  ) : (
+                    <strong>{formatEuro(priceLow || priceHigh)}</strong>
+                  )}
+                </div>
+              ) : (
+                <p className="price-empty">Sem estimativa automática — vê anúncios reais nos classificados:</p>
+              )}
+              {result.price?.note && <p className="price-note">{result.price.note}</p>}
+              {links.length > 0 && (
+                <div className="market-links">
+                  {links.map((link) => (
+                    <a key={link.id} className="market-link" href={link.url} target="_blank" rel="noreferrer">
+                      {link.label} <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ))}
+                </div>
+              )}
+              {hasPrice && (
+                <p className="price-disclaimer">Valor estimado por IA; varia com quilómetros, estado e equipamento.</p>
+              )}
+            </div>
+          )}
 
           <div className="result-desc">
             <p className="result-desc-label"><Sparkles className="h-3.5 w-3.5" /> Leitura WinkX</p>
@@ -348,6 +423,8 @@ export default function App() {
   const [scanStatus, setScanStatus] = useState('')
   const [scanPct, setScanPct] = useState(0)
   const [scanWarning, setScanWarning] = useState('')
+  const [scanEngine, setScanEngine] = useState('IA de visão WinkX')
+  const [notice, setNotice] = useState('')
 
   const videoRef = useRef(null)
   const streamRef = useRef(null)
@@ -455,110 +532,176 @@ export default function App() {
     setScanStatus('A preparar a imagem…')
     setScanWarning('')
     setScanImage(dataUrl)
+    setNotice('')
+    setScanEngine('IA de visão WinkX')
 
-    let cloud = null
-    let cloudError = ''
+    let progressTimer = null
+    const stopTicker = () => {
+      if (progressTimer) {
+        clearInterval(progressTimer)
+        progressTimer = null
+      }
+    }
+
     try {
+      let ai = null
+      let aiError = ''
+      const colorPromise = extractColor(dataUrl)
+
+      setScanStatus('A analisar o veículo com IA de visão…')
+      setScanPct(14)
+      progressTimer = setInterval(() => {
+        setScanPct((prev) => {
+          if (prev >= 90) return prev
+          const step = prev < 40 ? 9 : prev < 68 ? 5 : 2
+          return Math.min(90, prev + step)
+        })
+      }, 550)
+
       if (geminiKey) {
         try {
-          setScanStatus('A consultar a IA avançada…')
-          setScanPct(18)
-          cloud = await scanWithGemini(dataUrl, geminiKey)
+          setScanStatus('A consultar Gemini (IA avançada)…')
+          ai = await scanWithGemini(dataUrl, geminiKey)
+          if (ai?.detected) setScanEngine(ai.engineLabel || 'Gemini')
         } catch (e) {
-          cloud = null
-          cloudError = e?.message || 'IA avançada indisponível — usei a IA local.'
+          aiError = e?.message || 'Gemini indisponível'
         }
       }
-
-      let localClass = null
-      let plateData = { plate: null, text: '', confidence: 0 }
-      let color = { name: 'Desconhecida', hex: '#777777' }
-
-      if (!cloud || !cloud.detected) {
-        setScanStatus('A analisar a cor…')
-        setScanPct(24)
-        color = await extractColor(dataUrl)
-
-        setScanStatus('A carregar o modelo de visão WinkX…')
-        setScanPct(32)
-        localClass = await classifyVehicle(dataUrl, (p) => {
-          if (p.phase === 'model') {
-            setScanStatus(`A carregar modelo de visão… ${p.pct || 0}%`)
-            setScanPct(32 + Math.round((p.pct || 0) * 0.35))
-          } else {
-            setScanStatus('A identificar o veículo…')
-            setScanPct(74)
-          }
-        })
-        setScanPct(78)
-
-        setScanStatus('A ler a matrícula (OCR)…')
-        plateData = await readPlate(dataUrl, (p) => {
-          if (p.phase === 'ocr') setScanPct(78 + Math.round(((p.pct || 0) - 80) * 2))
-        })
-        setScanPct(94)
+      if (!ai) {
+        try {
+          setScanStatus(geminiKey ? 'Gemini falhou — a usar a IA WinkX…' : 'A identificar marca, modelo, ano, cavalos e preço…')
+          ai = await scanWithWinkAI(dataUrl, (msg) => setScanStatus(msg))
+          if (ai?.detected) setScanEngine(ai.engineLabel || 'WinkX Vision AI')
+        } catch (e) {
+          aiError = aiError
+            ? `${aiError}; ${e?.message || 'IA de visão indisponível'}`
+            : e?.message || 'IA de visão indisponível'
+          ai = null
+        }
       }
+      stopTicker()
 
-      if (cloud && cloud.detected) {
-        const makeModel = [cloud.make, cloud.model].filter(Boolean).join(' ').trim()
+      const localColor = await colorPromise.catch(() => ({ name: 'Desconhecida', hex: '#777777' }))
+
+      if (ai && ai.detected === false) {
+        setResult({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          ts: Date.now(),
+          image: dataUrl,
+          detected: false,
+          engineLabel: ai.engineLabel || 'WinkX Vision AI',
+        })
+      } else if (ai && ai.detected) {
+        let plate = ai.plate || null
+        let plateSource = plate ? 'cloud' : null
+        if (!plate) {
+          setScanStatus('A tentar ler a matrícula…')
+          setScanPct(88)
+          const ocr = await readPlate(dataUrl).catch(() => ({ plate: null }))
+          if (ocr.plate) {
+            plate = ocr.plate
+            plateSource = 'ocr'
+          }
+        }
+        setScanPct(96)
+
+        let price = null
+        if (ai.priceLow || ai.priceHigh) {
+          price = {
+            low: ai.priceLow || null,
+            high: ai.priceHigh || null,
+            note: ai.priceNote || 'Estimativa para Portugal com base em AutoScout24, mobile.de e OLX.',
+            source: 'ia',
+          }
+        } else if (ai.make || ai.model) {
+          price = estimateLocalPrice({ make: ai.make, model: ai.model, year: ai.year, hp: ai.hp, category: ai.category })
+        }
+
+        const makeModel = [ai.make, ai.model, ai.trim].filter(Boolean).join(' ').trim()
+        const subtitle = [ai.yearRange || ai.year || null, ai.fuel || null, ai.category || null].filter(Boolean).join(' · ')
+        const colorName = ai.color || localColor.name
         const item = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           ts: Date.now(),
           image: dataUrl,
           detected: true,
-          title: makeModel || cloud.category || 'Veículo',
-          subtitle: makeModel && cloud.category ? cloud.category : '',
-          category: cloud.category || 'Veículo',
-          make: cloud.make || '',
-          model: cloud.model || '',
-          year: cloud.year || null,
-          color: cloud.color || 'Desconhecida',
-          colorHex: '#ff7a3d',
-          plate: cloud.plate || null,
-          plateSource: cloud.plate ? 'cloud' : null,
-          confidence: cloud.confidence,
-          description: cloud.description || 'Veículo identificado pela IA avançada.',
-          engineLabel: 'Gemini 2.0 Flash',
-          warning: '',
+          title: makeModel || ai.category || 'Veículo',
+          subtitle,
+          category: ai.category || 'Veículo',
+          make: ai.make || '',
+          model: ai.model || '',
+          trim: ai.trim || '',
+          year: ai.year || null,
+          yearRange: ai.yearRange || null,
+          hp: ai.hp || null,
+          engine: ai.engine || '',
+          fuel: ai.fuel || '',
+          color: colorName || 'Desconhecida',
+          colorHex: colorHexFor(colorName, localColor.hex),
+          plate,
+          plateSource,
+          confidence: ai.confidence,
+          description: ai.description || `${makeModel || ai.category || 'Veículo'} identificado pela IA de visão.`,
+          price,
+          engineLabel: ai.engineLabel || 'WinkX Vision AI',
+          warning: aiError ? `Máxima precisão indisponível (${aiError}) — usei a IA WinkX gratuita.` : '',
         }
         setResult(item)
         addHistory(item)
-      } else if (cloud && cloud.detected === false) {
-        const item = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          ts: Date.now(),
-          image: dataUrl,
-          detected: false,
-          engineLabel: 'Gemini 2.0 Flash',
-        }
-        setResult(item)
       } else {
+        setScanEngine('IA local no dispositivo')
+        setScanStatus('IA de visão indisponível — a usar IA local…')
+        setScanPct(22)
+        if (aiError) setScanWarning(`IA de visão indisponível (${aiError}). Usei a IA local: classe, cor e matrícula.`)
+
+        setScanStatus('A carregar o modelo de visão WinkX…')
+        setScanPct(30)
+        const localClass = await classifyVehicle(dataUrl, (p) => {
+          if (p.phase === 'model') {
+            setScanStatus(`A carregar modelo de visão… ${p.pct || 0}%`)
+            setScanPct(30 + Math.round((p.pct || 0) * 0.35))
+          } else {
+            setScanStatus('A identificar o veículo…')
+            setScanPct(72)
+          }
+        })
+        setScanPct(78)
+
+        setScanStatus('A ler a matrícula (OCR)…')
+        const plateData = await readPlate(dataUrl, (p) => {
+          if (p.phase === 'ocr') setScanPct(78 + Math.round(((p.pct || 0) - 80) * 2))
+        })
+        setScanPct(94)
+
         const cls = localClass || { category: 'Veículo', confidence: 0.35, rawLabel: '' }
         const plate = plateData.plate
-        const detected = !cloud || cloud.detected !== false
         const description = `${cls.category} identificado com ${Math.round(cls.confidence * 100)}% de confiança. ${
           plate ? `Matrícula lida por OCR: ${plate}.` : 'Não foi possível ler a matrícula — podes adicioná-la manualmente na ficha.'
-        } Cor dominante detetada: ${color.name.toLowerCase()}.`
+        } Cor dominante detetada: ${localColor.name.toLowerCase()}.`
         const item = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           ts: Date.now(),
           image: dataUrl,
-          detected,
+          detected: true,
           title: cls.category,
           subtitle: 'Leitura por IA local no dispositivo',
           category: cls.category,
           year: null,
-          color: color.name,
-          colorHex: color.hex,
+          color: localColor.name,
+          colorHex: localColor.hex,
           plate,
           plateSource: plate ? 'ocr' : null,
           confidence: cls.confidence,
           description,
           engineLabel: cls.engine || 'WinkX Vision (local)',
-          warning: cls.warning ? 'Modelo local em modo básico: ' + cls.warning : cloudError || '',
+          warning: cls.warning
+            ? 'Modelo local em modo básico: ' + cls.warning
+            : aiError
+              ? `IA de visão indisponível (${aiError}) — usei a IA local.`
+              : '',
         }
         setResult(item)
-        if (detected) addHistory(item)
+        addHistory(item)
       }
     } catch (err) {
       setScanWarning(err?.message || 'O scan falhou. Tenta novamente.')
@@ -570,6 +713,7 @@ export default function App() {
         engineLabel: 'WinkX',
       })
     } finally {
+      stopTicker()
       setScanPct(100)
       setScanning(false)
       setResultOpen(true)
@@ -597,15 +741,24 @@ export default function App() {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    if (!file.type.startsWith('image/')) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        stopCamera()
-        analyze(reader.result)
-      }
+    const nameOk = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.name || '')
+    if (!file.type.startsWith('image/') && !nameOk) {
+      setNotice('Escolhe uma imagem (JPEG, PNG ou WebP).')
+      return
     }
-    reader.readAsDataURL(file)
+    setNotice('')
+    stopCamera()
+    setScanning(true)
+    setScanImage(null)
+    setScanStatus('A preparar a imagem da galeria…')
+    setScanPct(3)
+    setScanWarning('')
+    compressImageSource(file, 1280, 0.86)
+      .then((dataUrl) => analyze(dataUrl))
+      .catch((err) => {
+        setScanning(false)
+        setNotice(err?.message || 'Não foi possível abrir essa imagem. Tenta outra foto.')
+      })
   }
 
   const newScan = () => {
@@ -616,30 +769,33 @@ export default function App() {
     setScanStatus('')
     setScanPct(0)
     setScanWarning('')
+    setNotice('')
+    setScanEngine('IA de visão WinkX')
   }
 
   const testarExemplo = async () => {
     try {
+      setNotice('')
       const res = await fetch(`${import.meta.env.BASE_URL}demo-car.jpg`)
       const blob = await res.blob()
-      const reader = new FileReader()
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          stopCamera()
-          analyze(reader.result)
-        }
-      }
-      reader.readAsDataURL(blob)
+      stopCamera()
+      setScanning(true)
+      setScanImage(null)
+      setScanStatus('A preparar a imagem de exemplo…')
+      setScanPct(3)
+      const dataUrl = await compressImageSource(blob, 1280, 0.86)
+      analyze(dataUrl)
     } catch {
-      /* ignore */
+      setScanning(false)
+      setNotice('Não consegui abrir a foto de exemplo.')
     }
   }
 
   const updateResultPlate = (plate) => {
-    setResult((prev) => (prev ? { ...prev, plate, plateSource: plate ? 'ocr' : null } : prev))
+    setResult((prev) => (prev ? { ...prev, plate, plateSource: plate ? 'manual' : null } : prev))
     if (result?.id) {
       setHistory((prev) => {
-        const next = prev.map((h) => (h.id === result.id ? { ...h, plate, plateSource: plate ? 'ocr' : null } : h))
+        const next = prev.map((h) => (h.id === result.id ? { ...h, plate, plateSource: plate ? 'manual' : null } : h))
         saveHistory(next)
         return next
       })
@@ -690,7 +846,7 @@ export default function App() {
             <div className="scan-intro">
               <p className="eyebrow">WINKX · SCAN DE RUA</p>
               <h1>Aponte. <em>Descubra.</em></h1>
-              <p className="lead">Enquadra um carro e toca em SCAN. O WinkX identifica o veículo e lê a matrícula.</p>
+              <p className="lead">Enquadra um carro e toca em SCAN — ou escolhe uma foto da galeria. O WinkX identifica marca, modelo, ano, cavalos, matrícula e preço estimado.</p>
             </div>
 
             <div className="camera-frame">
@@ -759,16 +915,21 @@ export default function App() {
                   <span>Rodar</span>
                 </button>
               </div>
-              <input ref={fileRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={onFile} />
+              <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={onFile} />
+              {notice && (
+                <p className="scan-notice" role="alert">
+                  <AlertTriangle className="h-4 w-4" /> {notice}
+                </p>
+              )}
             </div>
             <button type="button" className="demo-link" onClick={testarExemplo}>
               Sem carro por perto? Testar com foto de exemplo
             </button>
 
             <div className="scan-tips">
-              <div className="tip"><span>01</span><p>Enquadra o carro inteiro, de preferência de frente ou de lado.</p></div>
-              <div className="tip"><span>02</span><p>Mantém a matrícula visível e com boa luz para o OCR.</p></div>
-              <div className="tip"><span>03</span><p>O processamento é feito no teu dispositivo com IA local.</p></div>
+              <div className="tip"><span>01</span><p>Enquadra o carro inteiro, de preferência de frente ou de 3/4.</p></div>
+              <div className="tip"><span>02</span><p>Boa luz ajuda a IA a reconhecer marca, modelo, ano e matrícula.</p></div>
+              <div className="tip"><span>03</span><p>Podes escolher uma foto da galeria em vez de usar a câmara.</p></div>
             </div>
           </section>
         )}
@@ -802,7 +963,16 @@ export default function App() {
                     <span className="history-thumb"><img src={item.image} alt="" /></span>
                     <span className="history-info">
                       <strong>{item.title}</strong>
-                      <small>{item.plate || 'sem matrícula'} · {formatDate(item.ts)}</small>
+                      <small>
+                        {[
+                          item.plate || 'sem matrícula',
+                          item.year || item.yearRange || null,
+                          item.price?.low ? `desde ${formatEuro(item.price.low)}` : null,
+                          formatDate(item.ts),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
                     </span>
                     <ChevronRight className="h-4 w-4" />
                   </button>
@@ -830,17 +1000,19 @@ export default function App() {
               </div>
               <p className="about-lead">
                 O WinkX é um scanner de carros mobile-first inspirado no estilo do universo GTA 6. Aponta a
-                câmara a um veículo na rua e recebe uma ficha visual com classe, cor, matrícula e confiança da IA.
+                câmara a um veículo na rua — ou escolhe uma foto da galeria — e recebe uma ficha com marca,
+                modelo, ano, cavalos, cor, matrícula, preço estimado e confiança da IA.
               </p>
               <ul className="about-list">
-                <li><Sparkles className="h-4 w-4" /> <b>IA local</b> — MobileViT classifica o veículo no próprio telemóvel.</li>
-                <li><Zap className="h-4 w-4" /> <b>OCR de matrícula</b> — Tesseract.js lê a matrícula da foto.</li>
-                <li><ShieldCheck className="h-4 w-4" /> <b>Privacidade</b> — sem conta; as fotos ficam no histórico local.</li>
+                <li><Sparkles className="h-4 w-4" /> <b>IA de visão</b> — identifica marca, modelo, ano, potência e preço estimado (AutoScout24, mobile.de, OLX).</li>
+                <li><ImageIcon className="h-4 w-4" /> <b>Câmara ou galeria</b> — faz scan ao vivo ou usa uma foto da tua galeria.</li>
+                <li><Zap className="h-4 w-4" /> <b>OCR de matrícula</b> — Tesseract.js lê a matrícula quando a IA não a deteta.</li>
+                <li><ShieldCheck className="h-4 w-4" /> <b>Privacidade</b> — sem conta; as fotos ficam no histórico local e a foto é enviada só para análise de visão.</li>
                 <li><Smartphone className="h-4 w-4" /> <b>PWA</b> — instalável em Android e iPhone, funciona em ecrã inteiro.</li>
               </ul>
               <div className="about-meta">
                 <span>Versão {VERSION} beta</span>
-                <span>WinkX Vision Engine</span>
+                <span>WinkX Vision Engine v2</span>
               </div>
             </div>
           </section>
@@ -873,7 +1045,7 @@ export default function App() {
             <p className="scanning-status">{scanStatus}</p>
             <div className="progress"><span style={{ width: `${Math.max(4, Math.min(100, scanPct))}%` }} /></div>
             <div className="scanning-meta">
-              <span><Cpu className="h-3.5 w-3.5" /> IA local no dispositivo</span>
+              <span><Cpu className="h-3.5 w-3.5" /> {scanEngine}</span>
               <span>{Math.round(scanPct)}%</span>
             </div>
             {scanWarning && <p className="scanning-warning">{scanWarning}</p>}
@@ -903,10 +1075,10 @@ export default function App() {
               </button>
             </div>
             <div className="engine-box">
-              <div className="engine-line"><span className="dot-live" /> <b>IA local ativa</b> — MobileViT + Tesseract OCR</div>
-              <p>Funciona sem chaves e sem internet depois de carregar o modelo. Indicada para classe, cor e matrícula.</p>
+              <div className="engine-line"><span className="dot-live" /> <b>IA de visão online ativa</b> — sem chave e sem conta</div>
+              <p>Identifica marca, modelo, ano, cavalos, matrícula e preço estimado com referências AutoScout24, mobile.de e OLX. Se a rede falhar, usa a IA local (classe, cor e OCR).</p>
             </div>
-            <label className="field-label" htmlFor="gemini-key">Chave API Gemini (opcional · IA avançada)</label>
+            <label className="field-label" htmlFor="gemini-key">Chave API Gemini (opcional · máxima precisão)</label>
             <div className="key-row">
               <input
                 id="gemini-key"
@@ -922,8 +1094,10 @@ export default function App() {
               </button>
             </div>
             <p className="field-hint">
-              Se adicionares uma chave do Google AI Studio, o WinkX usa o Gemini 2.0 Flash para identificar
-              marca, modelo, ano e matrícula. A chave fica guardada apenas neste dispositivo.
+              Se adicionares uma chave gratuita do{' '}
+              <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>,
+              o WinkX usa o Gemini como motor principal e volta à IA WinkX gratuita se falhar. A chave fica
+              guardada apenas neste dispositivo.
             </p>
             <div className="modal-actions">
               <button
@@ -931,7 +1105,7 @@ export default function App() {
                 className="btn btn-ghost"
                 onClick={() => { saveKey(''); setSettingsOpen(false) }}
               >
-                Usar só IA local
+                Usar IA WinkX gratuita
               </button>
               <button
                 type="button"
